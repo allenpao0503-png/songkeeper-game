@@ -19,6 +19,7 @@ const mig = d => {
   if (d.clSongs < 4) { drop(/^uw_5_/); d.clSongs = 4; }
   if (d.clSongs < 5) { drop(/^classical_destiny_/); if (d.cleared) delete d.cleared.classical_destiny; if (d.settings?.song === 'classical_destiny') d.settings.song = 'classical_plaza'; d.clSongs = 5; }
   if (d.clSongs < 6) { drop(/^classical_fate_/); d.clSongs = 6; }
+  if (d.clSongs < 7) { all((o, k) => { if (k.startsWith('classical_plaza_')) o[k].score = Math.round(o[k].score * .092) * 10; }); d.clSongs = 7; } // 刪掉曲尾多餘段落後音符變少
   return d;
 };
 const readSlot = i => { try { const d = JSON.parse(disk.get(SLOT(i)) || 'null'); return d && typeof d === 'object' && d.nickname ? mig(d) : null; } catch { return null; } };
@@ -52,9 +53,15 @@ function audioOn() {
   if (!ac) { ac = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' }); mus = ac.createGain(); sfx = ac.createGain(); mus.connect(ac.destination); sfx.connect(ac.destination); vol(); }
   if (ac.state !== 'running') return ac.resume().catch(() => {});
 }
-const vol = () => { if (ac) { mus.gain.value = S.muted ? 0 : S.musicVolume * (SONG.gain || 1); sfx.gain.value = S.muted ? 0 : S.effectVolume; } };
+const vol = () => { if (ac) { mus.gain.cancelScheduledValues(0); mus.gain.value = S.muted ? 0 : S.musicVolume * (SONG.gain || 1); sfx.gain.value = S.muted ? 0 : S.effectVolume; } };
 // 把 performance 時間換算成音訊時間；音訊時鐘是一格一格跳的，所以做平滑
-function tick() { if (!ac || ac.state !== 'running') { skew = null; return; } const d = ac.currentTime - performance.now() / 1000; skew = skew === null || Math.abs(d - skew) > .08 ? d : skew + (d - skew) * .06; }
+// 手機的音訊時鐘常常停一下再跳一大段，直接照著走音符會一頓一頓：取最近一段時間的中位數，真的偏掉很久才整個對齊
+let ds = [], dj = 0; const dMed = l => [...l].sort((a, b) => a - b)[l.length >> 1];
+function tick() {
+  if (!ac || ac.state !== 'running') { skew = null; ds = []; return; } const n = performance.now(), d = ac.currentTime - n / 1000;
+  if (skew === null) { skew = d; ds = [d]; dj = n; return; } ds.push(d); if (ds.length > 45) ds.shift(); const m = dMed(ds), e = m - skew;
+  if (Math.abs(e) < .06 || ds.length < 12) { dj = n; skew += e * .05; } else if (n - dj > 250) { skew = m; dj = n; }
+}
 const aNow = (ms = performance.now()) => skew === null ? (ac ? ac.currentTime : 0) : ms / 1000 + skew;
 const autoLat = () => clamp(ac?.outputLatency || 0, 0, .4) * 1000;
 const lat = () => (S.offsets[S.audioOutput] ?? autoLat()) / 1000;
@@ -135,9 +142,13 @@ function special(notes, fam, diff) {
 function startAudio(from, lead) { const g = G0; stopAudio(); const src = ac.createBufferSource(); src.buffer = songBuf; src.connect(mus); const when = ac.currentTime + lead; const p = from + songOff / 1000; if (p < 0 || from === 0) src.start(Math.max(0, when - p), 0); else src.start(when, p); g.src = src; g.at = when - from; g.resumeAt = lead > 1 ? from : null; }
 const stopAudio = () => { const s = G0?.src; if (!s) return; G0.src = null; try { s.stop(); } catch {} s.disconnect(); try { s.buffer = null; } catch {} };
 const songT = ms => aNow(ms) - G0.at - lat();
-function play() { stopAudio(); if (G0) G0.state = 'done'; prepare(true, () => { vol(); G0 = newGame(); pops = []; projs.length = flashes.length = 0; Stage.reset(); Stage.layout(G0.fam, isWide()); const at = LAB.on ? labSeek() : 0; startAudio(at, at ? 1.2 : .7); G0.resumeAt = null; show('play'); }); }
+// 倒數時每格先備好一張動作圖和按鍵圖，第一次出招才不會頓一下
+let warmQ = [];
+function warmList() { const L = Stage.L, H = L.ch * 1.09, l = [1, 2, 3, 4, 5, 6, 8].map(n => [`a_${heroK()}${n}`, H * (HM[heroK()].f[n - 1]?.[0] || 1)]); for (const k of new Set(G0.foes.map(f => f.k))) { const r = RK[k]; if (r && !r.boss) for (const [im, z] of [[r.im, 1], [r.im2, r.k2 || 1]]) if (im) l.push([im, L.ch * r.h * 1.15 * z]); } return l.filter(x => RAW[x[0]]); }
+function warmStep() { const x = warmQ.shift(); if (x) Stage.put(x[0], -9999, 0, x[1]); }
+function play() { stopAudio(); if (G0) G0.state = 'done'; prepare(true, () => { vol(); G0 = newGame(); pops = []; projs.length = flashes.length = 0; Stage.reset(); Stage.layout(G0.fam, isWide()); const at = LAB.on ? labSeek() : 0; warmQ = warmList(); startAudio(at, at ? 1.2 : .7); G0.resumeAt = null; show('play'); }); }
 function pause() { if (scr !== 'play' || G0?.state !== 'run') return; G0.pos = Math.max(0, aNow() - G0.at); if (G0.resumeAt != null) G0.pos = Math.max(G0.pos, G0.resumeAt); G0.state = 'pause'; for (const n of G0.notes) if (n.pd) { const p = n.pd; n.pd = null; judge(n, p.k, p.e); } for (const n of G0.holds) if (n.hs === 1) holdEnd(n, true); G0.held.fill(0); LAB.rel = []; for (const k in kd) delete kd[k]; for (const k in ptr) delete ptr[k]; stopAudio(); show('pause'); }
-async function resume() { await audioOn(); G0.state = 'run'; startAudio(G0.pos, 3); show('play'); }
+async function resume() { await audioOn(); G0.fade = false; vol(); G0.state = 'run'; startAudio(G0.pos, 3); show('play'); }
 const foeAt = () => G0.foes[G0.wi];
 const lc = i => Stage.fi(i);
 // 武器與敵人的位置，供光束使用
@@ -150,7 +161,7 @@ for (const k in HM) IMG_SETS['hero_' + k] = [...[1, 2, 3, 4, 5, 6, 7, 8].map(n =
 Object.values(IMG_SETS).flat().forEach(k => KNOWN.add(k));
 const heroSet = () => 'hero_' + heroK();
 // 對話的半身表情先抓下來，換句時不會慢一拍
-const warmed = {}; function warmFaces() { if (!warmFaces.t) { warmFaces.t = 1; for (let n = 1; n < 9; n++) { const i = new Image(); i.src = `img/m_t${n}.webp`; i.decode?.().catch(() => {}); (warmFaces.k ??= []).push(i); } } const k = heroK(); if (warmed[k]) return; warmed[k] = [1, 2, 3, 4, 5, 6].map(n => { const i = new Image(); i.src = `img/t_${k}${n}.webp`; return i; }); }
+const warmed = {}; function warmFaces() { const k = heroK(); if (warmed[k]) return; warmed[k] = 1; for (const f of [...[1, 2, 3, 4, 5, 6, 7, 8].map(n => 'm_t' + n), ...[1, 2, 3, 4, 5, 6].map(n => `t_${k}${n}`)]) fetch(`img/${f}.webp`, { priority: 'low' }).then(r => r.blob()).catch(() => {}); } // 只先下載，不先解壓縮，省記憶體
 const muzzle = () => { const L = Stage.L, d = HM[heroK()].m; return [L.hx + d[0] * L.ch * 1.04, L.foot - d[1] * L.ch * 1.04]; };
 const target = f => { const L = Stage.L; if (RK[f.k].boss) { const h = bossH(RK[f.k].im, isWide() ? 2.15 : 2); const bf = L.bf; return [L.bx + (Math.random() - .5) * L.ch * .3, bf - h * .56 + (Math.random() - .5) * L.ch * .3]; } return [L.fx + (Math.random() - .5) * L.ch * .16, L.foot - L.ch * (f.k === 'boss' ? .82 : RK[f.k].n > 1 ? .38 : f.k === 'rk_beast' ? .7 : .58) + (Math.random() - .5) * L.ch * .2]; };
 // 長按：hs 0 未開始、1 按住中、2 完成、3 中斷。尾端算一次獨立判定
@@ -221,12 +232,13 @@ function buzz(k) { const h = haptic(); if (!h || !canBuzz) return; const p = Arr
 // 舞台震動的位移：按下瞬間往下沉，再快速彈回
 function kick(now) { const k = G0?.kick, h = haptic(); if (!k || !h) return [0, 0]; const u = (now - k.t) / .17; if (u < 0 || u >= 1) return [0, 0]; const e = (1 - u) ** 2 * k.a * (h > 1 ? 1.6 : 1) * (S.reduceFlash ? .4 : 1) * Math.min(1.5, Stage.H / 480), n = Stage.L.n; return [Math.sin(u * 19) * e * 1.6 * (k.lane < n / 2 ? -1 : 1), Math.cos(u * 15) * e * 5]; }
 function tap(lane, ms) {
-  const g = G0; if (!g || g.state !== 'run' || scr !== 'play') return; g.press[lane] = nowS(); g.kick = { t: nowS(), lane, a: .7 }; buzz(1); const t = songT(ms), w = (g.fam ? FAMILY_WIN : WIN.GOOD) / 1000;
+  const g = G0; if (!g || g.state !== 'run' || scr !== 'play') return; g.press[lane] = nowS(); g.kick = { t: nowS(), lane, a: .7 }; const t = songT(ms), w = (g.fam ? FAMILY_WIN : WIN.GOOD) / 1000;
   if (g.resumeAt != null && t < g.resumeAt - w) return;
-  { const r = g.holds.find(n => n.roll && n.hs === 1); if (r) return rollHit(r); }
-  for (let i = g.next; i < g.notes.length; i++) { const n = g.notes[i]; if (n.t - t > w) break; if (n.st || n.lane !== lane && !n.roll || t - n.t > w) continue; const e = Math.round((t - n.t) * 1000), a = Math.abs(e), k = a <= WIN.PERFECT ? 'PERFECT' : a <= WIN.GREAT ? 'GREAT' : 'GOOD'; if (n.flick) { n.st = 3; n.pd = { k, e, at: nowS() }; if (ms === 0) flickUp(lane); return; } judge(n, k, e); if (n.roll) rollHit(n); return; }
+  { const r = g.holds.find(n => n.roll && n.hs === 1); if (r) { buzz(1); return rollHit(r); } }
+  for (let i = g.next; i < g.notes.length; i++) { const n = g.notes[i]; if (n.t - t > w) break; if (n.st || n.lane !== lane && !n.roll || t - n.t > w) continue; const e = Math.round((t - n.t) * 1000), a = Math.abs(e), k = a <= WIN.PERFECT ? 'PERFECT' : a <= WIN.GREAT ? 'GREAT' : 'GOOD'; if (n.flick) { n.st = 3; n.pd = { k, e, at: nowS() }; buzz(1); if (ms === 0) flickUp(lane); return; } judge(n, k, e); if (n.roll) rollHit(n); return; }
   // 錯過開頭也可以中途接住長按
-  for (const n of g.holds) if ((n.lane === lane || n.roll) && n.st === 2 && n.hs === 0 && t > n.t && t < n.t + n.dur - .35) { n.hs = 1; n.rel = null; n.cov = nowS(); return; }
+  for (const n of g.holds) if ((n.lane === lane || n.roll) && n.st === 2 && n.hs === 0 && t > n.t && t < n.t + n.dur - .35) { n.hs = 1; n.rel = null; n.cov = nowS(); buzz(1); return; }
+  buzz(1); // 每次按下只震一次；以前打中時會連送兩次，第二次蓋掉第一次，手感會慢半拍
 }
 function step() {
   const g = G0; if (!g || g.state !== 'run' || scr !== 'play') return; const t = songT(), w = (g.fam ? FAMILY_WIN : WIN.GOOD) / 1000; if (LAB.on && labStep(t)) return;
@@ -242,7 +254,8 @@ function step() {
     const f = g.foes[0], now = nowS(); if (f.calmAt === null && t > g.lastT + .4) { const L = Stage.L; f.hp = 0; f.calmAt = g.fin = now; f.downs++; Stage.burst(L.fx, L.foot - L.ch * .5, '255,220,140', S.reduceFlash ? 10 : 60, 1.4); }
     if (f.calmAt !== null && now - f.calmAt > (isWide() ? 6.4 : 5.8)) finish(); return;
   }
-  if (t > B2T(SONG.beats) + .4) finish();
+  // 最後一個音之後音樂還很長的話，淡出並直接結算，不讓玩家空等
+  const end = B2T(SONG.beats) + .4, long = end - g.lastT > 3.2; if (long && !g.fade && t > g.lastT + 1) { g.fade = true; mus.gain.setTargetAtTime(0, ac.currentTime, .4); } if (t > (long ? g.lastT + 2.6 : end)) finish();
 }
 
 /* ---------- 王國 ---------- */
@@ -668,7 +681,18 @@ function pace() { const n = performance.now(), d = n - fl; fl = n; if (scr !== '
 // 選單類畫面每秒畫 30 次就夠，手機比較不會發燙降速；播開場影片時後面完全不畫
 let slowN = 0, half = 0; const FULL = new Set(['play', 'cine', 'talk', 'cal']);
 let drawn = 0; // 120Hz 螢幕也只畫到每秒 60 次左右，判定仍然每次更新
-function loop() { tick(); step(); const n = performance.now(); if (n - drawn >= 10.4) { drawn = n; pace(); if (!vid && (FULL.has(scr) || (half ^= 1))) render(); } if (scr === 'cal') calDraw(); requestAnimationFrame(loop); }
+// 就算某一格算錯，也只跳過那一格，不會整個停住；錯誤會記下來
+let errN = 0;
+function loop() { requestAnimationFrame(loop); try { frame(); } catch (e) { if (errN++ < 3) { console.error(e); note('錯誤', String(e?.message || e).slice(0, 90)); } try { Stage.cx.setTransform(Stage.D, 0, 0, Stage.D, 0, 0); Stage.cx.globalAlpha = 1; Stage.cx.globalCompositeOperation = 'source-over'; } catch {} } }
+function frame() { tick(); step(); beatLog(); if (warmQ.length && scr === 'play') warmStep(); const n = performance.now(); if (n - drawn >= 10.4) { drawn = n; pace(); if (!vid && (FULL.has(scr) || (half ^= 1))) render(); } if (scr === 'cal') calDraw(); }
+/* 診斷紀錄：遊玩時每 3 秒記一次位置；下次開啟時如果發現上次沒有正常離開，就改用流暢模式 */
+const RUN = 'songkeeper.run', LOG = 'songkeeper.log'; let logAt = 0;
+function note(k, s) { try { const l = JSON.parse(localStorage.getItem(LOG) || '[]'), d = new Date(); l.push(`${d.getMonth() + 1}/${d.getDate()} ${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')} ${k} ${s}`); localStorage.setItem(LOG, JSON.stringify(l.slice(-6))); } catch {} }
+const runEnd = () => { if (logAt) { logAt = 0; try { localStorage.removeItem(RUN); } catch {} } };
+function beatLog() { if (scr !== 'play' || G0?.state !== 'run' || LAB.on) return runEnd(); const n = performance.now(); if (logAt && n - logAt < 3000) return; logAt = n; try { const t = Math.max(0, songT()); localStorage.setItem(RUN, JSON.stringify([SONG.title, Math.floor(t / 60) + ':' + String(Math.floor(t % 60)).padStart(2, '0'), Stage.D.toFixed(2)])); } catch {} }
+addEventListener('pagehide', runEnd);
+const lowQ = () => S.quality === 'low' || S.quality !== 'high' && safe; let safe = false;
+try { const r = JSON.parse(localStorage.getItem(RUN) || 'null'); if (r) { localStorage.removeItem(RUN); note('中斷', `${r[0]} ${r[1]}（畫質 ${r[2]}）`); localStorage.setItem('songkeeper.safe', '1'); } safe = localStorage.getItem('songkeeper.safe') === '1'; } catch {}
 
 /* ---------- 輸入 ---------- */
 const cv = Stage.cv, ptr = {}, stamp = e => Math.abs(performance.now() - e.timeStamp) < 200 ? e.timeStamp : performance.now();
@@ -875,7 +899,7 @@ vEl.onplaying = () => { if (!vid) return; vid.on = true; vid.ask = false; $('cin
 document.addEventListener('visibilitychange', () => { if (!vid?.on) return; if (document.hidden) vEl.pause(); else vidPlay(vid); });
 function movie(list, cb, old) {
   if (list === OPEN && !old) return vidOpen(cb);
-  if (list.some(c => /^op_(?!4)/.test(c.k))) loadSet('open'); loadList(list.map(c => c.k && stK(c.k)).filter(k => KNOWN.has(k))); if (list === OPEN) Score.start(); cine = { list, i: -1, at: 0, cb: list === OPEN ? () => { Score.stop(); cb(); } : cb }; show('cine'); $('cine').classList.toggle('op', list === OPEN); cineNext(); }
+  if (list === OPEN) loadSet('open'); loadList(list.map(c => c.k && stK(c.k)).filter(k => KNOWN.has(k))); if (list === OPEN) Score.start(); cine = { list, i: -1, at: 0, cb: list === OPEN ? () => { Score.stop(); cb(); } : cb }; show('cine'); $('cine').classList.toggle('op', list === OPEN); cineNext(); }
 const stK = k => k && k.endsWith('_') ? k + (P.outfit === 'classical' ? 'g' : 'b') : k; // 結尾是底線的圖有兩套服裝
 function cineCap(x, who = '') { const e = $('cineT'); e.dataset.who = who; e.textContent = say(x); e.style.animation = 'none'; const rg = document.createRange(); rg.selectNodeContents(e); cineY = rg.getBoundingClientRect().top - $('app').getBoundingClientRect().top; e.style.animation = ''; }
 function cineNext() { const c = cine; if (!c) return; if (++c.i >= c.list.length) { cine = null; return c.cb(); } c.len = nowS() - c.at; c.at = nowS(); if (c.list[c.i].op) Score.cue(c.list[c.i], c.i); c.sb = 0; cineCap(c.list[c.i].s, c.list[c.i].w); }
@@ -1033,7 +1057,7 @@ function slotUI(back) {
 }
 $('slotX').onclick = () => slotBack?.();
 // 換到另一格：音量、延遲校正等裝置設定沿用現在的
-const device = () => ({ muted: S.muted, musicVolume: S.musicVolume, effectVolume: S.effectVolume, fontScale: S.fontScale, reduceFlash: S.reduceFlash, audioOutput: S.audioOutput, offsets: { ...S.offsets }, ...(S.haptic === undefined ? {} : { haptic: S.haptic }) });
+const device = () => ({ muted: S.muted, musicVolume: S.musicVolume, effectVolume: S.effectVolume, fontScale: S.fontScale, reduceFlash: S.reduceFlash, quality: S.quality, audioOutput: S.audioOutput, offsets: { ...S.offsets }, ...(S.haptic === undefined ? {} : { haptic: S.haptic }) });
 function takeSlot(i, d) { stopAudio(); G0 = null; slot = i; useSave(d); setSong(SONGS[S.song] ? S.song : 'classical_plaza'); font(); icon(); vol(); save(); }
 $('slotC').onclick = e => {
   const b = e.target.closest('button'); if (!b) return; audioOn(); const i = +b.dataset.i, d = i === slot && P.nickname ? P : readSlot(i), a = b.dataset.a;
@@ -1054,7 +1078,7 @@ const b64 = u => { let s = ''; for (const b of u) s += String.fromCharCode(b); r
 const pipe = async (u, T) => new Uint8Array(await new Response(new Blob([u]).stream().pipeThrough(T)).arrayBuffer());
 async function pack(d) {
   const K = SC_KEYS(), sc = o => Object.entries(d[o] || {}).filter(([k]) => K.includes(k)).map(([k, v]) => [K.indexOf(k), v.score || 0, Math.round((v.rate || 0) * 1000), v.stars || 0, v.combo || 0]), on = o => Object.keys(d[o] || {}).filter(k => d[o][k]), s = d.settings || {};
-  const raw = new TextEncoder().encode(JSON.stringify({ n: d.nickname, h: d.hero, o: d.outfit, r: on('rewards'), i: +!!d.introDone, x: 6, v: on('seen'), c: on('cleared'), s: sc('scores'), f: sc('familyScores'), t: d.at || 0, g: [+!!s.familyMode, s.difficulty, s.song, s.noteSpeed] }));
+  const raw = new TextEncoder().encode(JSON.stringify({ n: d.nickname, h: d.hero, o: d.outfit, r: on('rewards'), i: +!!d.introDone, x: 7, v: on('seen'), c: on('cleared'), s: sc('scores'), f: sc('familyScores'), t: d.at || 0, g: [+!!s.familyMode, s.difficulty, s.song, s.noteSpeed] }));
   if (typeof CompressionStream === 'function') try { const z = await pipe(raw, new CompressionStream('deflate')); return `SKS2.${b64(z)}.${crc(z)}`; } catch {} return `SKS1.${b64(raw)}.${crc(raw)}`;
 }
 async function unpack(text) {
@@ -1164,10 +1188,10 @@ $('bPlay').onclick = () => { audioOn(); const once = (k, f) => { if (P.seen[k]) 
 $('bHero').onclick = () => pickHero(menu); $('bPause').onclick = pause; $('pGo').onclick = resume; $('pRe').onclick = play; $('rRe').onclick = () => { if (goNext) { const n = goNext; goNext = null; if (n === 'reward') return reward(BO().reward); setSong(n); S.song = n; save(); menu(); } else play(); }; $('rAg').onclick = play; $('pOut').onclick = $('rOut').onclick = home;
 
 /* ---------- 設定 ---------- */
-let setBack = menu; $('sSave').onclick = () => slotUI(() => openSet()); function openSet() { $('sNick').value = P.nickname; $('sMus').value = S.musicVolume; $('sSfx').value = S.effectVolume; $('sSpd').value = S.noteSpeed; press($('sFont'), S.fontScale); press($('sFlash'), +S.reduceFlash); press($('sHap'), haptic()); $('hapN').style.display = canBuzz ? 'none' : ''; show('set'); } $('bSet').onclick = () => { setBack = menu; openSet(); };
+let setBack = menu; $('sSave').onclick = () => slotUI(() => openSet()); function openSet() { $('sNick').value = P.nickname; $('sMus').value = S.musicVolume; $('sSfx').value = S.effectVolume; $('sSpd').value = S.noteSpeed; press($('sFont'), S.fontScale); press($('sFlash'), +S.reduceFlash); press($('sQ'), S.quality || 'auto'); { let l = []; try { l = JSON.parse(localStorage.getItem(LOG) || '[]'); } catch {} $('sLog').textContent = l.length ? '診斷紀錄：' + l.slice(-3).join('；') : ''; } press($('sHap'), haptic()); $('hapN').style.display = canBuzz ? 'none' : ''; show('set'); } $('bSet').onclick = () => { setBack = menu; openSet(); };
 const font = () => document.documentElement.style.setProperty('--fs', S.fontScale); font();
 $('sNick').oninput = e => { const n = cleanNick(e.target.value); if (n) { P.nickname = n; save(); } }; $('sMus').oninput = e => { S.musicVolume = +e.target.value; S.muted = false; icon(); vol(); save(); }; $('sSfx').oninput = e => { S.effectVolume = +e.target.value; vol(); save(); }; $('sSfx').onchange = () => { audioOn(); beep(ac.currentTime + .02, 1500, .3); }; $('sSpd').oninput = e => { S.noteSpeed = +e.target.value; save(); };
-$('sFont').onclick = e => { const v = e.target.dataset.v; if (v) { S.fontScale = +v; press($('sFont'), v); font(); save(); } }; $('sFlash').onclick = e => { const v = e.target.dataset.v; if (v) { S.reduceFlash = v === '1'; press($('sFlash'), v); save(); } }; $('sHap').onclick = e => { const v = e.target.dataset.v; if (v) { S.haptic = +v; press($('sHap'), v); save(); buzz(3); } }; $('setOK').onclick = () => setBack(); $('bCal').onclick = () => { audioOn(); cal(openSet); }; $('bIntro').onclick = () => { audioOn(); movie(OPEN, openSet); };
+$('sFont').onclick = e => { const v = e.target.dataset.v; if (v) { S.fontScale = +v; press($('sFont'), v); font(); save(); } }; $('sFlash').onclick = e => { const v = e.target.dataset.v; if (v) { S.reduceFlash = v === '1'; press($('sFlash'), v); save(); } }; $('sQ').onclick = e => { const v = e.target.dataset.v; if (v) { S.quality = v; if (v === 'high') { safe = false; try { localStorage.removeItem('songkeeper.safe'); } catch {} } press($('sQ'), v); save(); Stage.setLite(lowQ(), v !== 'low'); } }; $('sHap').onclick = e => { const v = e.target.dataset.v; if (v) { S.haptic = +v; press($('sHap'), v); save(); buzz(3); } }; $('setOK').onclick = () => setBack(); $('bCal').onclick = () => { audioOn(); cal(openSet); }; $('bIntro').onclick = () => { audioOn(); movie(OPEN, openSet); };
 
 /* ---------- 延遲校正 ---------- */
 let C = null, calBack = menu; const CP = .6;
@@ -1194,7 +1218,7 @@ $('calOut').onclick = e => { const v = e.target.dataset.v; if (v) { S.audioOutpu
 let got = 0; const total = IMG_LIST.length; const boot0 = () => loadImages(() => { got++; $('pressT').textContent = `載入中 ${Math.round(got / total * 100)}%`; }).then(() => { ready = true; titleUI(); }); boot0();
 new ResizeObserver(() => { Stage.size(); titlePos(); render(); }).observe($('app')); icon(); document.fonts?.load('600 30px KingdomName', '樂').catch(() => {}); document.fonts?.load('900 20px "Noto Sans TC"', '連擊好棒左右再試打倒了按住放開').catch(() => {});
 window.claude?.hot?.snapshot?.(() => ({ nick: $('nickIn').value, P })); const boot = d => { if (d?.nick) $('nickIn').value = d.nick; if (d?.P && !P.nickname && d.P.nickname) { P.nickname = d.P.nickname; P.hero = d.P.hero || ''; save(); titleUI(); } }; window.claude?.hot?.ready ? window.claude.hot.ready(boot) : boot(window.claude?.hot?.data);
-Stage.size(); requestAnimationFrame(loop);
+Stage.setLite(lowQ()); requestAnimationFrame(loop);
 /* 測試台：任選關卡、段落直接開打。進入時先備份玩家資料，離開時還原，期間完全不寫入正式紀錄 */
 const TT = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 // 依怪獸登場、首領階段、副歌自動切出測試段落（只改播放起點，樂曲本身不動）
