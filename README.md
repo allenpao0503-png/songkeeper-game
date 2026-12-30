@@ -10,6 +10,11 @@ https://allenpao0503-png.github.io/songkeeper-game/
 
 手機、平板、電腦的瀏覽器都能玩。手機建議橫放並戴耳機，第一次會下載較多圖片和音樂，請盡量使用 Wi-Fi。
 
+## 加到手機桌面
+
+- Android：用 Chrome 開啟網址，按「⋮」→「加到主畫面」
+- iPhone、iPad：用 Safari 開啟網址，按「分享」→「加入主畫面」
+
 ## 操作
 
 - 手機、平板：音符到達判定線時，點擊軌道
