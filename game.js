@@ -884,7 +884,7 @@ let sq = null, talkBg = null;
 function seq(list, cb) { sq = { i: -1 }; const go = () => { const x = list[++sq.i]; talkBg = x?.bg || null; if (!x) { sq = null; return cb(); } x.t ? talk(x.t, go) : movie(x.m, go); }; go(); }
 let cineY = 0; // 字幕第一行的上緣
 /* 開場影片：串流播放；播不動就整支下載再播，再不行就改播程式動畫 */
-let vid = null; const VSRC = 'video/opening.mp4', vEl = $('cineV');
+let vid = null; const VSRC = 'video/opening.mp4?v=2', vEl = $('cineV');
 function vidWarm() { if (!vEl.getAttribute('src')) { vEl.preload = 'auto'; vEl.src = VSRC; } }
 function vidOpen(cb) {
   const v = vid = { cb, on: false, blob: false, t0: performance.now(), last: 0 }; cine = null; coreOn = false; show('cine'); $('cine').classList.remove('op'); $('cine').classList.add('vd'); $('cineT').textContent = '開場影片載入中…';

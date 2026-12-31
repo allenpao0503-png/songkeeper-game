@@ -30,3 +30,11 @@ https://allenpao0503-png.github.io/songkeeper-game/
 ## 版權
 
 遊戲美術、故事、音樂與程式的權利屬於各自的權利人，保留所有權利。未經同意請勿轉載、修改或作商業使用。
+
+## 音源出處
+
+片頭配樂使用以下音源製作：
+
+- [Sonatina Symphonic Orchestra](https://github.com/peastman/sso)，Mattias Westlund 製作、Peter Eastman 整理，[CC Sampling Plus 1.0](https://creativecommons.org/licenses/sampling+/1.0/)。音色經過調音、混音與效果處理。
+- [VSCO 2 Community Edition](https://github.com/sgossner/VSCO-2-CE) 和 [VCSL](https://github.com/sgossner/VCSL)，Versilian Studios 製作，CC0
+- BandLab Sounds
